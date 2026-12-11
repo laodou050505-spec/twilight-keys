@@ -20,7 +20,7 @@ namespace Twilight
         public bool AtStart => Active && step == 0;
         /// <summary>第三十五轮（用户：圆钮要在新手教学里告诉玩家）：第一步“摆琴”——两颗圆钮招手。</summary>
         public bool AtKnobs => Active && step == 4;
-        /// <summary>会话通知：玩家双手捏住圆钮拖过一次（松手了）。</summary>
+        /// <summary>会话通知：玩家捏住圆钮拖过一次（松手了）。</summary>
         /// <summary>第三十九轮：开局已经有“摆琴”环节，教学直接从“手放到琴键上方”开始。</summary>
         public void SkipKnobs() { if (Active && step == 4) { step = 0; hoverT = 0f; beganAt = Time.time; } }
         public void NotifyGrabbed() { if (Active && step == 4) { step = 0; hoverT = 0f; beganAt = Time.time; } }
@@ -89,7 +89,7 @@ namespace Twilight
             {
                 case 4:
                     // 第三十五轮（用户：两颗圆钮要在新手教学里告诉玩家）：先把琴摆到自己的桌子上；位置本来就合适，把手放到琴键上方就跳过
-                    Message = new Bi("双手各捏住琴两边的圆钮，把琴拖到你的桌面上\n位置合适了，就把双手放到琴键上方", "pinch the two knobs beside the piano and drag it onto your table\nif it already sits right, rest your hands over the keys");
+                    Message = new Bi("看着琴边的圆钮，捏住就能把琴拖到你的桌面上\n位置合适了，就把双手放到琴键上方", "look at a knob beside the piano, pinch and drag it onto your table\nif it already sits right, rest your hands over the keys");
                     if (FingersOver() >= 2) hoverT += dt; else hoverT = Mathf.Max(0f, hoverT - dt);
                     if (hoverT > 2.5f) { step = 1; hoverT = 0f; }
                     break;
@@ -110,7 +110,7 @@ namespace Twilight
                     break;
                 case 3:
                     // 第二十三轮（用户：边玩边学开头要告诉玩家琴的高度可以调，不要大段文字）
-                    Message = new Bi("琴的位置不对？\n双手捏住两边的圆钮拖动，或在齿轮里对齐桌子", "piano in the wrong place?\npinch the two side knobs, or align it under the gear");
+                    Message = new Bi("琴的位置不对？\n看着琴边的圆钮捏住拖动，或在齿轮里对齐桌子", "piano in the wrong place?\nlook at a side knob, pinch and drag, or align it under the gear");
                     if (Time.time - doneAt > 3.2f) step = 1;
                     break;
                 case 2:

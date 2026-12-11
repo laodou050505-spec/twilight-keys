@@ -302,6 +302,33 @@ namespace Twilight.EditorTools
                 Check(G(2f / 3f) == "B" && G((0.7f * 3 + 0.3f * 2) / 3f) == "S" && G(0.5f + 0.5f * 2f / 3f) == "A" && G(0.98f) == "S+",
                     $"评级档位：全很好 {G(2f / 3f)}、七成完美 {G((0.7f * 3 + 0.3f * 2) / 3f)}、五成完美 {G(0.5f + 0.5f * 2f / 3f)}、98% {G(0.98f)}");
             }
+            // 第四十二轮：看 + 捏的视线判定（PICO 系统眼手范式）。按钮 2 × 2 cm、离眼 55 cm，正对着人
+            {
+                var eye = Vector3.zero; var c0 = new Vector3(0f, 0f, 0.55f);
+                Vector3 hx = new(0.01f, 0f, 0f), hy = new(0f, 0.01f, 0f);
+                Ray Look(Vector3 p, float offDeg) => new(eye, Quaternion.AngleAxis(offDeg, Vector3.up) * (p - eye).normalized);
+                var edge = c0 + hx;
+                Check(TKEyeHand.Hit(Look(c0, 0f), c0, hx, hy, false, out float s0) && s0 < 0.1f, $"视线：正看着按钮中心能选中（分数 {s0:F2}）");
+                Check(TKEyeHand.Hit(Look(edge, 1.5f), c0, hx, hy, false, out _), "视线：偏出按钮边缘 1.5° 仍算看着（眼动有误差）");
+                Check(!TKEyeHand.Hit(Look(edge, 3f), c0, hx, hy, false, out _), "视线：偏出边缘 3° 不算看着");
+                Check(TKEyeHand.Hit(Look(edge, 3f), c0, hx, hy, true, out _), "视线：已经看着的按钮，偏出 3° 还粘着（不来回闪）");
+                Check(!TKEyeHand.Hit(Look(edge, 3.5f), c0, hx, hy, true, out _), "视线：粘性也有上限（偏出 3.5° 放开）");
+                // 两颗相邻按钮（中心距 2.6 cm）：看着 A 靠 B 的那一边，选 A 不选 B
+                var c1 = c0 + new Vector3(0.026f, 0f, 0f);
+                var p = c0 + new Vector3(0.009f, 0f, 0f);
+                bool a = TKEyeHand.Hit(Look(p, 0f), c0, hx, hy, false, out float sa);
+                bool b = TKEyeHand.Hit(Look(p, 0f), c1, hx, hy, false, out float sb2);
+                Check(a && (!b || sa < sb2), $"视线：看着 A 靠近 B 的边，选 A（A {sa:F2} / B {(b ? sb2.ToString("F2") : "不中")}）");
+                // 粘性：已经看着 B，视线移到 A 边上 0.5 mm 内也先留在 B（防抖），移进 A 中间就换
+                bool b2 = TKEyeHand.Hit(Look(c0 + new Vector3(0.0105f, 0f, 0f), 0f), c1, hx, hy, true, out float sb3);
+                TKEyeHand.Hit(Look(c0 + new Vector3(0.0105f, 0f, 0f), 0f), c0, hx, hy, false, out float sa3);
+                Check(b2 && sb3 < sa3, "视线：已经看着 B，视线落在两颗之间时留在 B");
+                TKEyeHand.Hit(Look(c0, 0f), c0, hx, hy, false, out float sa4);
+                TKEyeHand.Hit(Look(c0, 0f), c1, hx, hy, true, out float sb4);
+                Check(sa4 < sb4 || !TKEyeHand.Hit(Look(c0, 0f), c1, hx, hy, true, out _), "视线：移到 A 正中间就换成 A");
+                Check(!TKEyeHand.Hit(new Ray(eye, Vector3.back), c0, hx, hy, false, out _), "视线：背对着按钮不算");
+            }
+
             sb.Insert(0, fail == 0 ? "全部通过\n" : $"失败 {fail} 项\n");
             Debug.Log(sb.ToString());
             return sb.ToString();

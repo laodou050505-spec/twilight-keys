@@ -27,6 +27,7 @@ namespace Twilight
         public Material glowMaterial, letterMaterial, fireflyMaterial;
         [Tooltip("盒盖上方提示牌：象牙瓷面 + 金边")] public Material plateMaterial, rimMaterial;
         [Tooltip("开始画面的公司署名：官方 TRIPO 标志（Twilight/BrandLogo，原样显示）")] public Material logoMaterial;
+        [Tooltip("被看着的按钮外缘描边（Twilight/Outline；场景里引用住，打包才带着色器）")] public Material outlineMaterial;
         [Tooltip("盖内标题牌材质（中英两张贴图，按界面语言换）")] public Material titleMat;
         public Texture2D titleZhTex, titleEnTex;
         [Header("摆放")]
@@ -59,11 +60,13 @@ namespace Twilight
         /// <summary>第三十一轮（用户：退出时容易碰到别的地方）：手正在按八音盒上的钮 / 曲目卡开着 / 刚按完——这时敲到琴键不算“开始”。</summary>
         public bool Reaching => Handling || PanelOpen || settings || TableAlignRequested || Time.time < reachUntil;   // 第三十三轮：设置开着、正在对齐桌子时，手按桌面也不算“开始”
         float reachUntil = -1f;
-        // 退出改成“按住不放 1 秒”（原来 3 秒内按两次：手指要先退开再戳，常常按不出去）
-        const float ExitHoldSeconds = 1.0f;
-        float exitHold; bool exitHolding;
-        static readonly Bi SayExitHow = new("按住“退出”不放，就退出游戏", "hold Exit to quit the game");
-        static readonly Bi SayExitHold = new("继续按住…… 松手就取消", "keep holding… let go to cancel");
+        // 第四十二轮（PICO：贴合系统眼手范式）：退出改成系统常见的“点一下 → 再确认”。
+        // 看着“退出”捏一下（或戳一下）→ 这颗钮变成“确定”，4 秒内再捏一下才退出；按别的钮、或 4 秒不动就复原。
+        // 手指戳进去不松开按满 1 秒也算确认（原来“按住退出”的习惯照样能用）。
+        const float ExitConfirmSeconds = 4f, ExitTouchHold = 1f;
+        float exitConfirmAt = -9f, exitTouchT;
+        bool ExitConfirming => Time.time - exitConfirmAt < ExitConfirmSeconds;
+        static readonly Bi SayExitConfirm = new("再捏一下“确定”，就退出游戏\n不想退出：等一会儿，或按别的钮", "pinch Quit? once more to leave the game\nto stay, just wait or press another button");
 
         enum Phase { Hidden, Opening, Open, Closing }
         Phase phase = Phase.Hidden;
@@ -101,7 +104,6 @@ namespace Twilight
         readonly bool[] btnArmed = { true, true, true, true, true };
         Bi hint = Bi.None; float progress = -1f; int barCount = -1;
         bool startEnabled;
-        float exitArmedUntil = -1f;
         const int BarDots = 24;
 
         // 设置
@@ -136,6 +138,10 @@ namespace Twilight
             buttons = new[] { btnPrev, btnNext, btnStart, btnSettings, btnExit };
             btnHalf = new[] { new Vector2(0.0085f, 0.0085f), new Vector2(0.0085f, 0.0085f), new Vector2(0.02f, 0.0083f), new Vector2(0.0085f, 0.0085f), new Vector2(0.02f, 0.0083f) };
             for (int i = 0; i < buttons.Length; i++) if (buttons[i]) btnRest[i] = buttons[i].localPosition;
+            if (outlineMaterial) TKOutline.Template = outlineMaterial;
+            btnOutline = new TKOutline[buttons.Length];
+            btnRenderer = new MeshRenderer[buttons.Length];
+            for (int i = 0; i < buttons.Length; i++) if (buttons[i]) { btnOutline[i] = TKOutline.Add(buttons[i], TKOutline.Bronze, 0.0018f); btnRenderer[i] = buttons[i].GetComponent<MeshRenderer>(); }
             if (lidPivot) { lidClosed = lidPivot.localRotation; lidRestPos = lidPivot.localPosition; }
             if (drum) drumBase = drum.localRotation;
             if (teeth != null) { toothBase = new Quaternion[teeth.Length]; toothShake = new float[teeth.Length]; for (int i = 0; i < teeth.Length; i++) toothBase[i] = teeth[i].localRotation; }
@@ -214,7 +220,7 @@ namespace Twilight
             root.gameObject.SetActive(true);
             phase = Phase.Opening; t = 0f; anchored = false; StartPressed = false; settings = false; PanelOpen = false;
             for (int i = 0; i < buttons.Length; i++) { btnArmed[i] = false; btnCool[i] = 0.6f; }
-            barCount = -1; exitArmedUntil = -1f; exitHold = 0f; exitHolding = false; spinBy = -1; spinVel = BaseSpin; flipT = 1f; hopT = 1f;
+            barCount = -1; exitConfirmAt = -9f; exitTouchT = 0f; spinBy = -1; spinVel = BaseSpin; flipT = 1f; hopT = 1f;
             pending = SongBi(); plaqueLine.Set(pending);
             BuildTune(); tuneClock = -1.5f; lastDsp = -1; pendingShake.Clear();          // 八音盒旋律延后到盒子飘到面前、快开盖时再放
         }
@@ -281,10 +287,15 @@ namespace Twilight
         {
             for (int i = 0; i < btnArmed.Length; i++) btnArmed[i] = false;
             plaqueArmed = false;
-            exitArmedUntil = -1f; exitHold = 0f; exitHolding = false;
+            exitTouchT = 0f;
         }
         public bool PanelToggled { get; set; }
         bool plaqueArmed = true; float plaqueCool, plaqueHover;
+        const int PlaqueKey = 100;
+        TKOutline[] btnOutline;
+        MeshRenderer[] btnRenderer;
+        MaterialPropertyBlock btnMpb;
+        readonly float[] btnLit = new float[5];
     // ---- 第二十八轮（用户：封面上的歌要和教学歌一样；教学没做完点曲目单要提示先跟教学；开头要告诉玩家歌名能点）----
     /// <summary>新手教学还没做完：铭牌停在教学那首，换歌 / 曲目单都不开，只提示先跟着教学弹。</summary>
     public bool Locked { get; set; }
@@ -471,7 +482,7 @@ namespace Twilight
             PanelOpen = !PanelOpen; Tick(true);
         }
 
-        /// <summary>指尖戳铭牌（同按钮规则：进到前面 6 mm、要先退开才能再戳）。</summary>
+        /// <summary>铭牌（打开曲目单）：看着捏一下，或指尖戳（同按钮规则：进到前面 6 mm、要先退开才能再戳）。</summary>
         void PlaquePoke(float dt)
         {
             if (!plaque) return;
@@ -479,6 +490,10 @@ namespace Twilight
             var n = -body.forward; var c = plaque.position;
             float hx = 0.055f * scale, hy = 0.008f * scale;
             bool inside = false, far = true, near = false;
+            bool looked = TKEyeHand.Offer(this, PlaqueKey, c, body.right * hx, body.up * (hy + 0.004f * scale)) > 0.5f;
+            if (TKEyeHand.Click(this, PlaqueKey) && plaqueCool <= 0f) { plaqueArmed = false; plaqueCool = 0.45f; TogglePanel(); return; }
+            near |= looked;
+            if (looked) reachUntil = Time.time + 0.8f;
             foreach (var (tip, hand) in Tips())
             {
                 if (hand == spinBy) continue;
@@ -631,14 +646,15 @@ namespace Twilight
             }
             if (exitLine != null)
             {
-                exitLine.Set(ResumeMode ? new Bi("主页", "Home") : new Bi("退出", "Exit"));
+                bool conf = !ResumeMode && ExitConfirming;
+                exitLine.Set(ResumeMode ? new Bi("主页", "Home") : conf ? new Bi("确定", "Quit?") : new Bi("退出", "Exit"));
                 exitLine.zh.characterSize = 0.00145f;
-                exitLine.Alpha(Engrave, (exitHolding ? 0.75f + 0.25f * Mathf.Sin(Time.time * 8f) : 0.92f) * pa);
+                exitLine.Alpha(Engrave, (conf ? 0.75f + 0.25f * Mathf.Sin(Time.time * 6f) : 0.92f) * pa);
             }
             flies.visible = Mathf.Max(rise, phase == Phase.Closing ? 1f - t : 0f); flies.Update(dt);
 
             // 提示 + “手掌放平”进度
-            float prog = exitHold > 0.02f ? exitHold / ExitHoldSeconds : !AlignHint.Empty ? AlignProgress : progress;
+            float prog = exitTouchT > 0.05f ? exitTouchT / ExitTouchHold : !AlignHint.Empty ? AlignProgress : progress;
             int count = prog >= 0f ? Mathf.RoundToInt(Mathf.Clamp01(prog) * BarDots) : 0;
             if (count != barCount && phase != Phase.Closing)
             {
@@ -648,10 +664,9 @@ namespace Twilight
                 bar.SetPoints(pts);
             }
             bar.visible = textA; bar.Update(dt);
-            bool exitTip = !ResumeMode && !settings && buttons.Length > 4 && btnHover[4] > 0.5f;
-            var showHint = exitHold > 0.02f ? SayExitHold : !AlignHint.Empty ? AlignHint : exitTip ? SayExitHow
-                : settings && settingItem == 3 ? (TableAligned ? new Bi("▶ 重新对齐 · ◀ 取消对齐 · 齿轮换下一项", "▶ align again  ·  ◀ undo  ·  gear: next") : new Bi("按 ▶，再把两手食指按在桌子靠你的边上\n也可以双手捏住琴两边的圆钮直接拖", "press ▶, then rest both index fingers on the table's near edge\nor pinch the two knobs beside the piano and drag"))
-                : settings ? new Bi("两边的小钮修改 · 齿轮换下一项", "side buttons change  ·  gear: next item") : Time.time < nudgeUntil ? SayLocked : hint;
+            var showHint = !ResumeMode && ExitConfirming ? SayExitConfirm : !AlignHint.Empty ? AlignHint
+                : settings && settingItem == 3 ? (TableAligned ? new Bi("▶ 重新对齐 · ◀ 取消对齐 · 齿轮换下一项", "▶ align again  ·  ◀ undo  ·  gear: next") : new Bi("看着 ▶ 捏一下，再把两手食指按在桌子靠你的边上\n也可以看着琴边的圆钮，捏住直接拖", "pinch ▶, then rest both index fingers on the table's near edge\nor look at a knob beside the piano, pinch and drag"))
+                : settings ? new Bi("看着两边的小钮捏一下修改 · 齿轮换下一项", "look at the side buttons and pinch to change  ·  gear: next item") : Time.time < nudgeUntil ? SayLocked : hint;
             hintLine.Set(showHint);
             string cur = TKLang.En ? showHint.en : showHint.zh;
             if (cur != hintSized) { hintSized = cur; SizeHintPlate(); }
@@ -668,7 +683,24 @@ namespace Twilight
                 if (!buttons[i]) continue;
                 btnPress[i] = Mathf.MoveTowards(btnPress[i], 0f, dt * 5f);
                 float press = Mathf.Sin(btnPress[i] * Mathf.PI * 0.5f);
-                buttons[i].localPosition = btnRest[i] + Vector3.forward * (0.0018f * btnHover[i] * (1f - press) - 0.005f * press);
+                buttons[i].localPosition = btnRest[i] + Vector3.forward * (0.0025f * btnHover[i] * (1f - press) - 0.005f * press);
+                // 第四十二轮：被看着 / 手指靠近时瓷钮微微提亮、边光加强（配合外缘深铜描边），一眼看出“现在对着的是这颗”
+                var br = btnRenderer != null ? btnRenderer[i] : null;
+                if (br && (btnHover[i] > 0.001f || btnLit[i] > 0.001f))
+                {
+                    btnLit[i] = btnHover[i];
+                    btnMpb ??= new MaterialPropertyBlock();
+                    var sm = br.sharedMaterial;
+                    float rim0 = sm && sm.HasProperty("_Rim") ? sm.GetFloat("_Rim") : 0.35f;
+                    var col0 = sm && sm.HasProperty("_Color") ? sm.GetColor("_Color") : Color.white;
+                    btnMpb.Clear();
+                    if (btnHover[i] > 0.001f)
+                    {
+                        btnMpb.SetFloat("_Rim", Mathf.Lerp(rim0, 0.9f, btnHover[i]));
+                        btnMpb.SetColor("_Color", Color.Lerp(col0, col0 * new Color(1.05f, 1.02f, 0.95f, 1f), btnHover[i]));
+                    }
+                    br.SetPropertyBlock(btnMpb);
+                }
             }
             // 梳齿被拨后轻轻颤一下
             if (teeth != null)
@@ -692,21 +724,24 @@ namespace Twilight
             return l;
         }
 
-        /// <summary>指尖戳按钮：指尖进到按钮正面前 6 mm 以内、落在按钮范围（外扩 1 cm）里；
-        /// 戳过一次要先退开（离正面 2.5 cm 以上或移出范围）才能再戳，另有 0.45 秒冷却。正在拨小岛的那只手不算。</summary>
+        /// <summary>按钮两种按法（第四十二轮，贴合 PICO 系统眼手范式）：
+        /// 1. 看着按钮、拇指食指捏一下（远近都行）——主要方式；按钮被看着时微微浮起、外缘描一圈金边；
+        /// 2. 指尖直接戳（近处直接触摸，系统也支持）：指尖进到按钮正面前 6 mm 以内、落在按钮范围（外扩 1 cm）里；
+        ///    戳过一次要先退开（离正面 2.5 cm 以上或移出范围）才能再戳，另有 0.45 秒冷却。正在拨小岛的那只手不算。
+        /// 下排“开始 / 齿轮 / 退出”挨得近：同一时刻只按离指尖最近的那一颗。</summary>
         void Buttons(float dt)
         {
             var tips = Tips();
             var n = -body.forward;
-            // 第三十一轮（用户：退出时容易碰到别的地方）：下排“开始 / 齿轮 / 退出”挨得近，感应范围又各往外扩了 1 cm，
-            // 一根手指能同时“进”两颗钮。现在先算每颗钮离指尖多近，同一时刻只按最近的那一颗。
-            int best = -1; float bestScore = 9f; bool exitTouch = false;
+            int best = -1, gazeHit = -1; float bestScore = 9f; bool exitTouch = false;
             for (int i = 0; i < buttons.Length; i++)
             {
                 if (!buttons[i]) continue;
                 btnCool[i] -= dt;
                 var c = buttons[i].parent.TransformPoint(btnRest[i]);
                 float hx = btnHalf[i].x * scale, hy = btnHalf[i].y * scale;
+                bool looked = TKEyeHand.Offer(this, i, c, body.right * hx, body.up * hy) > 0.5f;
+                if (TKEyeHand.Click(this, i) && btnCool[i] <= 0f) gazeHit = i;
                 bool inside = false, far = true, near = false; float score = 9f;
                 foreach (var (tip, hand) in tips)
                 {
@@ -718,31 +753,28 @@ namespace Twilight
                     if (over && along < 0.006f && along > -0.03f) { inside = true; score = Mathf.Min(score, dx / (hx + 0.01f) + dy / (hy + 0.01f)); }
                     if (over && along < 0.06f && along > -0.03f) near = true;
                     if (!(along > 0.025f || dx > hx + 0.025f || dy > hy + 0.025f)) far = false;
-                    // 退出长按：按进去以后手指可以稍微晃（往外 2 cm 内、范围外扩 1.5 cm 内都算还按着）
                     if (i == 4 && along < 0.02f && along > -0.04f && dx < hx + 0.015f && dy < hy + 0.015f) exitTouch = true;
                 }
-                btnHover[i] = Mathf.MoveTowards(btnHover[i], near ? 1f : 0f, dt * 6f);
-                if (near) reachUntil = Time.time + 0.8f;               // 手在钮附近：之后 0.8 秒内敲到琴键不算“开始”
+                btnHover[i] = Mathf.MoveTowards(btnHover[i], near || looked ? 1f : 0f, dt * 6f);
+                if (btnOutline != null && btnOutline[i]) btnOutline[i].Hover = looked || near ? 1f : 0f;
+                if (near || looked) reachUntil = Time.time + 0.8f;     // 手在钮附近 / 正看着钮：之后 0.8 秒内敲到琴键不算“开始”
                 if (far) btnArmed[i] = true;
                 if (inside && btnArmed[i] && btnCool[i] <= 0f && score < bestScore) { best = i; bestScore = score; }
             }
-            // 退出：按住不放 1 秒（暂停菜单里这颗是“主页”，还是一按就回）
-            bool exitMode = !ResumeMode && !settings && buttons.Length > 4 && buttons[4];
-            if (exitMode && (exitHolding ? exitTouch : best == 4))
+            // 退出确认中，手指戳进“确定”不松开、按满 1 秒也算确认
+            bool exitMode = !ResumeMode && buttons.Length > 4 && buttons[4];
+            if (exitMode && ExitConfirming && exitTouch && !btnArmed[4])
             {
-                if (!exitHolding) { exitHolding = true; btnArmed[4] = false; Click(0); }
-                exitHold += dt;
-                btnPress[4] = Mathf.Max(btnPress[4], 0.7f);              // 钮一直按下去
-                reachUntil = Time.time + 0.8f;
-                if (exitHold >= ExitHoldSeconds) { exitHold = 0f; exitHolding = false; Quit(); }
-                return;                                                 // 按着退出时别的钮都不响应
+                exitTouchT += dt; reachUntil = Time.time + 0.8f;
+                btnPress[4] = Mathf.Max(btnPress[4], 0.7f);
+                if (exitTouchT >= ExitTouchHold) { exitTouchT = 0f; Quit(); }
             }
-            if (exitHolding) { exitHolding = false; btnCool[4] = 0.45f; }
-            exitHold = Mathf.MoveTowards(exitHold, 0f, dt * 3f);
-            if (best >= 0 && !(exitMode && best == 4))
+            else exitTouchT = Mathf.MoveTowards(exitTouchT, 0f, dt * 3f);
+            if (gazeHit >= 0) best = gazeHit;                           // 看着捏一下优先（这一帧只按一颗）
+            if (best >= 0)
             {
                 btnArmed[best] = false; btnCool[best] = 0.45f;
-                // 按下的那一刻，旁边几颗也先“上锁”，要等手指退开才能按（防止一戳连按两颗）
+                // 按下的那一刻，旁边几颗也先“上锁”（防止一戳连按两颗）
                 for (int k = 0; k < buttons.Length; k++) if (k != best) btnCool[k] = Mathf.Max(btnCool[k], 0.3f);
                 Press(best);
             }
@@ -753,6 +785,7 @@ namespace Twilight
         {
             if (i < 0 || i >= buttons.Length) return;
             btnPress[i] = 1f;
+            if (i != 4) exitConfirmAt = -9f;                                 // 按了别的钮：取消“确定退出”
             Click(i == 2 || i == 4 ? 0 : 1);
             switch (i)
             {
@@ -776,7 +809,9 @@ namespace Twilight
                 case 4:
                     PanelOpen = false;
                     if (ResumeMode) { HomePressed = true; break; }   // 暂停中：这个键是“回主页”（不退出游戏）
-                    Quit();                                          // 手指戳走 Buttons() 里的“按住 1 秒”；这里是键盘 Esc / 测试直接退出
+                    // 第一下：变成“确定”；确认窗口里再按一下（隔 0.3 秒以上，防止一次捏合抖成两下）才退出
+                    if (ExitConfirming && Time.time - exitConfirmAt > 0.3f) { exitConfirmAt = -9f; Quit(); }
+                    else if (!ExitConfirming) { exitConfirmAt = Time.time; exitTouchT = 0f; }
                     break;
             }
         }

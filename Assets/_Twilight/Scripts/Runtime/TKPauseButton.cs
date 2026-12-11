@@ -3,7 +3,8 @@ using UnityEngine;
 namespace Twilight
 {
     /// <summary>游戏中的暂停键：琴左上方浮着的一颗小圆钮（深色胡桃木面 + 拉丝铜圈 + 两道竖条图标），正对着人。
-    /// 指尖戳一下 = 暂停（八音盒弹出来：继续 / 换歌 / 回主页）。和八音盒按钮同样的规则：手指靠近先微微弹出来，
+    /// 看着它捏一下（第四十二轮，贴合 PICO 系统眼手范式；要先看着 0.15 秒，弹琴时视线扫过不会误触）或指尖戳一下 = 暂停
+    /// （八音盒弹出来：继续 / 换歌 / 回主页）。被看着 / 手指靠近时微微弹出来、外缘描一圈金边；
     /// 戳过一次要先退开才能再戳，另有冷却（演奏中手在琴上动，不会误触：它在琴键左边、比键面高 11 cm）。
     /// 只在演奏中显示（暂停、结算、菜单时藏起来）。编辑器：P 键。</summary>
     public class TKPauseButton : MonoBehaviour
@@ -24,7 +25,9 @@ namespace Twilight
         bool armed = true;
         Vector3 faceRest;
 
+        TKOutline outline;
         void Awake() { if (face) faceRest = face.localPosition; transform.localScale = Vector3.one * 0.001f; }
+        void Start() { outline = TKOutline.Add(transform, TKOutline.Champagne, 0.0012f); }
 
         void Update()
         {
@@ -32,7 +35,7 @@ namespace Twilight
             show = Mathf.MoveTowards(show, Shown ? 1f : 0f, dt * 3f);
             float e = show * show * (3 - 2 * show);
             transform.localScale = Vector3.one * Mathf.Max(0.001f, e) * (Beckon ? 1f + 0.12f * (0.5f + 0.5f * Mathf.Sin(Time.time * 4f)) : 1f);
-            if (show < 0.5f) { armed = false; return; }
+            if (show < 0.5f) { armed = false; if (outline) outline.Hover = 0f; return; }
             TKFont.Sync();
 
             // 指尖戳（按钮正面朝 -Z = 朝人）
@@ -48,9 +51,12 @@ namespace Twilight
                 if (over && along < 0.06f && along > -0.03f) near = true;
                 if (!(along > 0.03f || r > radius + 0.03f)) far = false;
             }
-            hover = Mathf.MoveTowards(hover, near ? 1f : 0f, dt * 6f);
+            bool looked = TKEyeHand.Offer(this, 0, transform.position, transform.TransformVector(Vector3.right * (radius + 0.004f)), transform.TransformVector(Vector3.up * (radius + 0.004f)), 0.15f) > 0.5f;
+            hover = Mathf.MoveTowards(hover, near || looked ? 1f : 0f, dt * 6f);
+            if (outline) outline.Hover = near || looked ? 1f : 0f;
             if (far) armed = true;
             if (inside && armed && cool <= 0f) Press();
+            else if (TKEyeHand.Click(this, 0) && cool <= 0f) Press();
             var kb = UnityEngine.InputSystem.Keyboard.current;
             if (kb != null && kb.pKey.wasPressedThisFrame) Press();
 

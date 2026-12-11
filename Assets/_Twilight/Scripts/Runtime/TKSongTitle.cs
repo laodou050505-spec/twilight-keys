@@ -1,9 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 using Twilight.Logic;
-#if ENABLE_PICO_XR_SDK
-using ByteDance.PICO.XR;
-#endif
 
 namespace Twilight
 {
@@ -128,7 +125,8 @@ namespace Twilight
             root.gameObject.SetActive(open > 0.001f && titleFade < 0.999f);
             ApplyFade();
             root.localScale = new Vector3(Mathf.Max(0.001f, e), Mathf.Lerp(0.7f, 1f, e), 1f);
-            var titleHover = Hover(root.position, root.rotation, plateHalf, 0.03f);
+            // 第四十二轮：视线 + 捏合统一走 TKEyeHand（和八音盒、歌单、暂停钮同一套规则）
+            var titleHover = open > 0.5f && titleFade < 0.3f ? TKEyeHand.Offer(this, TitleKey, plate.position, root.right * (plateHalf.x * root.lossyScale.x), root.up * (plateHalf.y * root.lossyScale.y)) : 0f;
             var inkC = new Color(0.2f, 0.11f, 0.05f);
             float inkA = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.15f, 0.7f, titleFade));   // 字在牌子中间：牌子散到一半时字也淡没
             TKFont.Alpha(text, inkC, Mathf.Clamp01(e * 1.6f - 0.5f) * inkA);
@@ -136,14 +134,12 @@ namespace Twilight
             root.localPosition = at + new Vector3(0, 0, -0.012f * titleHover);   // 看着它时微微往前凸，提示“能捏”
 
             // 捏合：看着歌名牌 → 开 / 关歌单；看着某张卡 → 换歌 / 翻页
-            bool pinched = PinchStarted();
-            if (pinched && show && titleFade < 0.3f && titleHover > 0.5f)
+            if (show && titleFade < 0.3f && TKEyeHand.Click(this, TitleKey))
             {
                 if (session && !session.CanPickSong && session.InTutorial) nudgeUntil = Time.time + 2.6f;
                 else { shelfOpen = !shelfOpen; ShelfKnown = true; if (shelfOpen) { page = -1; Rebuild(); } }
-                pinched = false;
             }
-            UpdateShelf(show && shelfOpen && wf < 0.5f, pinched);   // 右边百叶窗散到一半，歌单先收起（下一首窗户回来再摆出来）
+            UpdateShelf(show && shelfOpen && wf < 0.5f);   // 右边百叶窗散到一半，歌单先收起（下一首窗户回来再摆出来）
             TKFont.Sync();
         }
 
@@ -201,14 +197,16 @@ namespace Twilight
         }
         int pageLang = -1;
 
-        void UpdateShelf(bool want, bool pinched)
+        const int TitleKey = 1000;
+        void UpdateShelf(bool want)
         {
             if (want && (cards.Count == 0 || pageLang != TKLang.Version)) Rebuild();
             var face = head ? Quaternion.LookRotation(Flat(transform.TransformPoint(shelfAt) - head.position), Vector3.up) : transform.rotation;
             var from = transform.TransformPoint(at);
-            Card hit = null; float best = 0.5f;
-            foreach (var c in cards)
+            Card hit = null;
+            for (int ci = 0; ci < cards.Count; ci++)
             {
+                var c = cards[ci];
                 c.show = Mathf.MoveTowards(c.show, want ? 1f : 0f, Time.deltaTime * (want ? 2.2f : 4f));
                 float k = Mathf.Clamp01((c.show - (want ? c.delay : 0f)) / Mathf.Max(0.01f, 1f - c.delay));
                 float e = k * k * (3f - 2f * k);
@@ -219,16 +217,16 @@ namespace Twilight
                 var pos = Vector3.Lerp(from, slotW, e) + Vector3.up * Mathf.Sin(e * Mathf.PI) * 0.08f;   // 从歌名牌里飞出来，带一点弧线
                 bool small = c.kind != 0;
                 var half = small ? new Vector2(cardW * 0.275f, cardH * 0.36f) : new Vector2(cardW / 2f, cardH / 2f);
-                float hv = e > 0.95f ? Hover(pos, face, half, c.hover > 0.5f ? 0.035f : 0.01f) : 0f;   // 第三十八轮：进出悬停有迟滞，视线在卡片边上抖不会来回闪
+                float hv = e > 0.95f && want ? TKEyeHand.Offer(this, ci, pos, face * Vector3.right * half.x, face * Vector3.up * half.y) : 0f;   // 悬停迟滞由 TKEyeHand 的粘性负责
                 c.hover = Mathf.MoveTowards(c.hover, hv, Time.deltaTime * 8f);
-                if (hv > best) { best = hv; hit = c; }
+                if (e > 0.95f && want && TKEyeHand.Click(this, ci)) hit = c;
                 c.t.SetPositionAndRotation(pos - face * Vector3.forward * (0.015f * c.hover), face);
                 c.t.localScale = Vector3.one * Mathf.Lerp(0.3f, 1f, e) * (1f + 0.06f * c.hover);
                 bool cur = c.kind == 0 && c.id == director.songId;
                 c.plate.GetComponent<MeshRenderer>().sharedMaterial = cur ? goldPlate : plateMaterial;   // 正在弹的那首：香槟金牌
                 TKFont.Alpha(c.text, new Color(0.2f, 0.11f, 0.05f), Mathf.Clamp01(e * 1.5f - 0.4f));
             }
-            if (want && pinched && hit != null)
+            if (want && hit != null)
             {
                 if (hit.kind == 1) { page--; Rebuild(); foreach (var c in cards) c.show = 1f; }
                 else if (hit.kind == 2) { page++; Rebuild(); foreach (var c in cards) c.show = 1f; }
@@ -238,92 +236,5 @@ namespace Twilight
 
         static Vector3 Flat(Vector3 v) { v.y = 0; return v.sqrMagnitude > 1e-6f ? v : Vector3.forward; }
 
-        /// <summary>视线落在一块牌子上（牌子中心 pos、朝向 rot、半宽高 half，四周放宽 pad）：0 没看着 … 1 看着。</summary>
-        float Hover(Vector3 pos, Quaternion rot, Vector2 half, float pad)
-        {
-            var ray = Gaze();
-            var n = rot * Vector3.forward;
-            float denom = Vector3.Dot(ray.direction, n);
-            if (Mathf.Abs(denom) < 1e-4f) return 0f;
-            float t = Vector3.Dot(pos - ray.origin, n) / denom;
-            if (t < 0.2f || t > 8f) return 0f;
-            var lp = Quaternion.Inverse(rot) * (ray.origin + ray.direction * t - pos);
-            return Mathf.Abs(lp.x) < half.x * transform.lossyScale.x + pad && Mathf.Abs(lp.y) < half.y + pad ? 1f : 0f;
-        }
-
-        // ---------- 视线（PICO 眼动；拿不到就用头的朝向）----------
-        /// <summary>编辑器测试：指定视线（不为空时用它）。</summary>
-        [System.NonSerialized] public Ray? simGaze;
-        Vector3 gazeDir;
-        int gazeRayFrame = -1; Ray gazeRay;
-        Ray Gaze()
-        {
-            if (simGaze.HasValue) return simGaze.Value;
-            if (gazeRayFrame == Time.frameCount) return gazeRay;            // 第三十八轮：一帧只算一次（原来每张卡片各算一次，平滑被叠了十几遍 = 没平滑）
-            gazeRayFrame = Time.frameCount; gazeRay = GazeNow(); return gazeRay;
-        }
-        Ray GazeNow()
-        {
-            var h = head ? head : Camera.main ? Camera.main.transform : transform;
-            var target = new Ray(h.position, h.forward);
-#if ENABLE_PICO_XR_SDK && UNITY_ANDROID && !UNITY_EDITOR
-            if (ReadEye(h, out var e)) target = e;
-#endif
-            gazeDir = gazeDir == Vector3.zero ? target.direction : Vector3.Slerp(gazeDir, target.direction, 1f - Mathf.Exp(-Time.deltaTime / 0.04f)).normalized;
-            return new Ray(target.origin, gazeDir);
-        }
-
-#if ENABLE_PICO_XR_SDK
-        EyeTrackingData eye = new EyeTrackingData { eyeDatas = new PerEyeData[(int)PerEyeUsage.EyeCount] };
-        bool eyeStarted; float eyeRetry, eyeBad;
-        int gazeFrame = -1; Ray gazeCache; bool gazeOk;
-        bool ReadEye(Transform h, out Ray ray)
-        {
-            if (gazeFrame == Time.frameCount) { ray = gazeCache; return gazeOk; }
-            gazeFrame = Time.frameCount; ray = default; gazeOk = false;
-            if (!eyeStarted)
-            {
-                eyeRetry -= Time.unscaledDeltaTime;
-                if (eyeRetry > 0f) return false;
-                eyeRetry = 2f;
-                var start = new EyeTrackingStartInfo { needCalibration = 0, mode = EyeTrackingMode.PXR_ETM_BOTH };
-                eyeStarted = PXR_MotionTracking.StartEyeTracking(ref start) == 0;
-                if (!eyeStarted) return false;
-            }
-            var info = new EyeTrackingDataGetInfo { displayTime = 0, flags = EyeTrackingDataGetFlags.PXR_EYE_POSITION | EyeTrackingDataGetFlags.PXR_EYE_ORIENTATION };
-            if (PXR_MotionTracking.GetEyeTrackingData(ref info, ref eye) != 0 || eye.eyeDatas == null) { Bad(); return false; }
-            var c = eye.eyeDatas[(int)PerEyeUsage.Combined];
-            if (c.isPoseValid == 0) { Bad(); return false; }
-            var origin = h.parent;
-            var o = new Vector3(c.pose.position.x, c.pose.position.y, -c.pose.position.z);
-            var q = new Quaternion(c.pose.orientation.x, c.pose.orientation.y, -c.pose.orientation.z, -c.pose.orientation.w);
-            var dir = origin ? origin.TransformDirection(q * Vector3.forward) : q * Vector3.forward;
-            ray = new Ray(origin ? origin.TransformPoint(o) : o, dir.normalized);
-            eyeBad = 0f; gazeCache = ray; gazeOk = true;
-            return true;
-        }
-        void Bad() { if ((eyeBad += Time.unscaledDeltaTime) > 3f) { var stop = new EyeTrackingStopInfo(); PXR_MotionTracking.StopEyeTracking(ref stop); eyeStarted = false; eyeBad = 0f; } }
-        void OnApplicationPause(bool p) { if (!p) { eyeStarted = false; eyeRetry = 0f; } }
-#endif
-
-        // ---------- 捏合（拇指尖碰食指尖）----------
-        readonly bool[] pinching = new bool[2];
-        /// <summary>编辑器测试：下一帧当作捏了一下。</summary>
-        [System.NonSerialized] public bool simPinch;
-        bool PinchStarted()
-        {
-            bool started = simPinch; simPinch = false;
-            if (!hands) return started;
-            for (int i = 0; i < 2; i++)
-            {
-                var j = i == 0 ? hands.Left : hands.Right;
-                if (j == null) { pinching[i] = false; continue; }
-                float d = Vector3.Distance(j.thumbTip, j.indexTip);
-                bool was = pinching[i];
-                pinching[i] = was ? d < 0.032f : d < 0.018f;
-                if (pinching[i] && !was) started = true;
-            }
-            return started;
-        }
     }
 }

@@ -5,11 +5,13 @@ namespace Twilight
 {
     /// <summary>第三十四轮（用户：双手调桌子的位置可以有两个钮，让玩家捏住钮来调）：
     /// 琴左右两端各浮一颗抓手圆钮（金边 + 象牙底 + 金色四向箭头，和曲目面板的移动钮同一套），朝玩家斜 35°。
-    /// 只在能调位置的时候出现（菜单 / 暂停 / 结算 / 教学）；手靠近时放大，捏住时按下去。拖动本身在 TKSession.PianoGrab 里。</summary>
+    /// 琴摆出来以后一直在；被看着 / 手靠近时放大、外缘描一圈金边，捏住时按下去。
+    /// 第四十二轮（PICO：贴合系统眼手范式）：看着任意一颗捏住就能单手拖，另一只手也捏上可转向。拖动本身在 TKSession.PianoGrab 里。</summary>
     public class TKGrabHandles : MonoBehaviour
     {
         public readonly Transform[] knobs = new Transform[2];
         readonly Transform[] pads = new Transform[2];
+        readonly TKOutline[] outlines = new TKOutline[2];
         float show;
         readonly float[] hover = new float[2];
         /// <summary>该不该出现（会话每帧给）。</summary>
@@ -75,6 +77,7 @@ namespace Twilight
                 icon.AddComponent<MeshFilter>().sharedMesh = arrows;
                 var r = icon.AddComponent<MeshRenderer>(); r.sharedMaterial = gold; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 h.knobs[i] = root; h.pads[i] = pad;
+                h.outlines[i] = TKOutline.Add(root, TKOutline.Champagne, 0.0012f);
                 root.localScale = Vector3.one * 0.001f;
                 root.gameObject.SetActive(false);
             }
@@ -127,6 +130,7 @@ namespace Twilight
                 knobs[i].gameObject.SetActive(show > 0.001f);
                 float hv = Held ? 1f : Mathf.Max(hover[i], Beckon ? 0.5f + 0.5f * Mathf.Sin(Time.time * 4.5f) : 0f);
                 knobs[i].localScale = Vector3.one * Mathf.Max(0.001f, e * (1f + 0.18f * hv));
+                if (outlines[i]) outlines[i].Hover = Held || hover[i] > 0.5f ? 1f : 0f;
                 if (pads[i]) pads[i].localPosition = new Vector3(0f, Held ? -0.0016f : 0.0008f * hv, 0f);   // 手靠近微微浮起，捏住按下去
             }
         }

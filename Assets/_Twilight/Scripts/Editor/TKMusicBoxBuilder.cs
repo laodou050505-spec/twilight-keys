@@ -76,6 +76,14 @@ namespace Twilight.EditorTools
                 EditorUtility.SetDirty(lm);
                 box.logoMaterial = lm;
             }
+            {   // 第四十二轮（PICO：贴合系统眼手范式）：被看着的按钮外缘描边（不发光的香槟金实体边）
+                string omp = $"{TKArt.MatDir}/Box_Outline.mat";
+                var om = AssetDatabase.LoadAssetAtPath<Material>(omp);
+                if (!om) { om = new Material(Shader.Find("Twilight/Outline")); AssetDatabase.CreateAsset(om, omp); }
+                om.shader = Shader.Find("Twilight/Outline");
+                EditorUtility.SetDirty(om);
+                box.outlineMaterial = om;
+            }
             box.titleZhTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{Dir}/Tex/title_zh.png");
             box.titleEnTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{Dir}/Tex/title_en.png");
             foreach (var n in new[] { "Spindle", "Drum", "BtnSettings" }) if (!mt.Find(n)) Debug.LogWarning($"[TK] 八音盒模型里找不到 {n}");

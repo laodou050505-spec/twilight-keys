@@ -6,7 +6,8 @@ namespace Twilight
     /// <summary>曲目面板：八音盒左边立着的一块木板（和盒子同一套清漆木 + 金边），盒子打开就跟着展开。
     /// 上面一排四个分类（古典 / 浪漫 / 民歌 / 童谣），中间一页 6 首（曲名 + 难度星），底下翻页和模式切换：
     /// “我来弹”（正常玩：敲音块出声、计分）/“大师演奏”（音块自己落下，大师按完整编曲演奏；可以跟着敲，不出声，只有对错反馈）。
-    /// 全部指尖戳（同八音盒按钮：要先退开才能再戳，有冷却，手指靠近时那一行先亮一点）。
+    /// 第四十二轮（PICO：贴合系统眼手范式）：看着哪一格、拇指食指捏一下就点它（被看着的那格微微亮）；在曲目列表上捏住往上 / 往下拖 = 翻页；
+    /// 右上角把手看着捏住就能拖动整块面板。指尖直接戳也照样能点（同八音盒按钮：要先退开才能再戳，有冷却）。
     /// 点一首 = 八音盒换到这首（铭牌翻牌、八音盒放开头）；八音盒 ◀ ▶ 换歌时面板也跟着跳到那一页。
     /// 编辑器：数字键 1–6 选当前页的曲子，Tab 换分类，M 切模式。</summary>
     public class TKSongPanel : MonoBehaviour
@@ -263,7 +264,7 @@ namespace Twilight
             if (langVer != TKLang.Version) { langVer = TKLang.Version; }
             if (list.Count == 0) Rebuild();
 
-            if (ready) Pokes(Time.deltaTime);
+            if (ready) Pokes(Time.deltaTime); else rowHold = -1;
             Keys();
             Draw(e);
         }
@@ -479,7 +480,11 @@ namespace Twilight
         static void Set(Line l, string zh, string en) { if (l.zh.text != zh) l.zh.text = zh; if (l.en.text != en) l.en.text = en; }
         static void Alpha(Line l, Color c, float a) { TKFont.Alpha(TKLang.En ? l.en : l.zh, c, a); TKFont.Alpha(TKLang.En ? l.zh : l.en, c, 0f); }
 
-        /// <summary>指尖戳：指尖到面板前 8 mm 以内、落在格子里（外扩 6 mm / 4 mm）；戳过要先退开（离面板 2.5 cm 或移出格子）才能再戳，0.35 秒冷却。</summary>
+        // 捏住曲目行拖：松手时没怎么动 = 选这首；捏着往上 / 下拖过 4 cm = 翻一页
+        int rowHold = -1, rowHand = -1; Vector3 rowFrom; bool rowMoved;
+
+        /// <summary>两种点法：看着捏一下（主要方式），或指尖戳（指尖到面板前 8 mm 以内、落在格子里（外扩 6 mm / 4 mm）；
+        /// 戳过要先退开（离面板 2.5 cm 或移出格子）才能再戳，0.35 秒冷却）。</summary>
         void Pokes(float dt)
         {
             var tips = new List<Vector3>(2);
@@ -489,7 +494,8 @@ namespace Twilight
                 var t = targets[i];
                 if (t.free) continue;
                 t.cool -= dt;
-                bool inside = false, far = true, near = false;
+                bool looked = TKEyeHand.Offer(this, i, transform, t.r) > 0.5f;
+                bool inside = false, far = true, near = looked;
                 foreach (var w in tips)
                 {
                     var p = transform.InverseTransformPoint(w);
@@ -502,6 +508,21 @@ namespace Twilight
                 t.hover = Mathf.MoveTowards(t.hover, near ? 1f : 0f, dt * 6f);
                 if (far) t.armed = true;
                 if (inside && t.armed && t.cool <= 0f) { t.armed = false; t.cool = 0.35f; Press(i); }
+                else if (TKEyeHand.Click(this, i, out int h) && t.cool <= 0f)
+                {
+                    t.cool = 0.35f;
+                    if (i >= RowBase && i < PrevIx) { rowHold = i; rowHand = h; rowFrom = TKEyeHand.PinchPoint(h); rowMoved = false; }
+                    else Press(i);
+                }
+            }
+            if (rowHold >= 0)
+            {
+                if (!TKEyeHand.Pinching(rowHand)) { if (!rowMoved) Press(rowHold); rowHold = -1; }
+                else
+                {
+                    float dy = Vector3.Dot(TKEyeHand.PinchPoint(rowHand) - rowFrom, transform.up.normalized);
+                    if (Mathf.Abs(dy) > 0.04f) { Press(dy > 0f ? NextIx : PrevIx); rowFrom = TKEyeHand.PinchPoint(rowHand); rowMoved = true; }
+                }
             }
         }
 
@@ -527,7 +548,10 @@ namespace Twilight
             float nearest = 9f;
             if (hands.Left != null) nearest = Mathf.Min(nearest, Vector3.Distance((hands.Left.thumbTip + hands.Left.indexTip) * 0.5f, handleW));
             if (hands.Right != null) nearest = Mathf.Min(nearest, Vector3.Distance((hands.Right.thumbTip + hands.Right.indexTip) * 0.5f, handleW));
-            dragHover = Mathf.MoveTowards(dragHover, nearest < handleR * 1.6f ? 1f : 0f, Time.deltaTime * 6f);
+            float hr = 0.022f * (transform.parent ? transform.parent.lossyScale.x : 1f);
+            bool lookDrag = TKEyeHand.Offer(this, DragIx, handleW, dragHandle.right * hr, dragHandle.up * hr) > 0.5f;
+            dragHover = Mathf.MoveTowards(dragHover, nearest < handleR * 1.6f || lookDrag ? 1f : 0f, Time.deltaTime * 6f);
+            if (dragBy < 0 && TKEyeHand.Click(this, DragIx, out int gh)) { dragBy = gh; pinching[gh] = true; dragStart = TKEyeHand.PinchPoint(gh); dragPanelStart = openPos + dragOffset; }
             for (int h = 0; h < 2; h++)
             {
                 var j = h == 0 ? hands.Left : hands.Right;

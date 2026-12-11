@@ -33,7 +33,6 @@ namespace Twilight
         public string StateName => state.ToString();
         int songIndex, lastTaps, arpIndex;
         readonly PalmPlacer placer = new();
-        readonly PalmUp upL = new(), upR = new();
         ScoreHUD hud;
         float resultAt, introT;
         Vector3 stageLocal;           // Stage 在 World 下的本地位置（编辑时）
@@ -43,8 +42,8 @@ namespace Twilight
         static readonly Bi SayShowHands = new("把双手伸到面前", "hold your hands out in front of you");
         static Bi SayPlace(int p) => new($"把手掌平放在桌面上，停一秒", $"rest a palm flat on the table for a moment");
         static readonly Bi SayReady = new("敲一下停在琴键上的那一块，就开始", "tap the tile resting on the keys to begin");
-        static readonly Bi SayPaused = new("暂停了。掌心再朝上，接着弹", "paused — turn a palm up to carry on");
-        static readonly Bi SayMenu = new("两边小钮换歌 · 拨小岛转着看", "side buttons: change song  ·  spin the island");
+        static readonly Bi SayPaused = new("暂停了", "paused");
+        static readonly Bi SayMenu = new("看着两边小钮捏一下换歌 · 拨小岛转着看", "look at a side button and pinch to change song  ·  spin the island");
         static readonly Bi SayMasterHint = new("大师演奏中 · 可以跟着敲（不会出声）", "the master is playing — tap along if you like (silent)");
         float playAt;
         static readonly Bi SayWait = new("敲亮着的那一条", "tap the glowing lane");
@@ -68,7 +67,7 @@ namespace Twilight
         static readonly Bi SayGoOn = new("很好！现在跟着节奏来", "nice! now keep up with the beat");
         int practiceLeft;                          // 练习：还要敲中几块才恢复正常节奏
         float goOnUntil = -1f;
-        static readonly Bi SayBoxPaused = new("暂停了：按“继续”，或再把掌心朝上", "paused — press Resume, or turn a palm up again");
+        static readonly Bi SayBoxPaused = new("暂停了：看着“继续”捏一下", "paused — look at Resume and pinch");
         static readonly Bi SayNext = new("敲任意一条轨道，下一首", "tap any lane for the next song");
         static readonly Bi SayAgain = new("敲任意一条轨道，再来一次", "tap any lane to play it again");
         float boxAt = -1f, menuAt;                // 结算后八音盒再弹出的时刻
@@ -180,11 +179,8 @@ namespace Twilight
                     break;
                 case State.Play:
                     if (game == null) break;
-                    // 掌心朝上：暂停 / 继续
-                    if (!(box && box.Handling) && !grabbing && (upL.Update(dt, L) || upR.Update(dt, R)))     // 拨小岛时掌心可能朝上，不算
-                    {
-                        if (game.State == GameState.Paused) game.Resume(); else game.Pause();
-                    }
+                    // 第四十二轮（PICO：贴合系统眼手范式）：去掉“掌心朝上 = 暂停 / 继续”——PICO 系统里掌心朝自己再捏一下是呼出系统菜单，会打架。
+                    // 暂停只剩“看着暂停钮捏一下（或戳）”；系统菜单弹出 / 摘下头显时自动暂停（OnApplicationFocus）。
                     // 暂停键（琴左上方的小圆钮）：只在演奏中显示，按了就暂停（八音盒弹出来：继续 / 换歌 / 回主页）
                     if (pauseButton)
                     {
@@ -218,7 +214,7 @@ namespace Twilight
                         }
                         else Say(SayPaused);
                     }
-                    else if (box && box.Visible && box.ResumeMode && !box.Closing) box.Hide();     // 掌心朝上继续了：收起八音盒
+                    else if (box && box.Visible && box.ResumeMode && !box.Closing) box.Hide();     // 已经继续了：收起八音盒
                     else if (game.State == GameState.Ready) Say(TKLang.Coached ? Bi.None : SayReady);
                     else if (CoachTip(game)) { }                                                        // 第四十轮：打得吃力时的温馨提示（每次启动最多两次）     // 教学提示只在第一首里说
                     else if (game.Master) Say(director.FollowStreak >= 3 ? new Bi($"跟上了 ×{director.FollowStreak}", $"in step ×{director.FollowStreak}") : Time.time - playAt < 6f && !masterHintDone ? SayMasterHint : Bi.None);
@@ -268,6 +264,19 @@ namespace Twilight
             UpdateBlink(dt);
             if (grabbing && grabOut && !(box && box.Visible)) Say(SayRelocate);
             lastTaps = director.TapCount;
+        }
+
+        // 第四十二轮：系统菜单弹出、摘下头显、切到别的应用时（失去焦点），正在弹就自动暂停；回来时停在暂停菜单（八音盒：继续 / 换歌 / 回主页）
+        void OnApplicationFocus(bool focus) { if (!focus) SystemPause(); }
+        void OnApplicationPause(bool paused) { if (paused) SystemPause(); }
+        void SystemPause()
+        {
+            if (!director) return;
+            var g = director.Game;
+            if (state == State.Play && g != null && (g.State == GameState.Playing || g.State == GameState.Ready) && !g.Master) { g.Pause(); Debug.Log("[TK] 失去焦点（系统菜单 / 摘头显）：自动暂停"); }
+            else if (state == State.Play && g != null && g.Master && g.State == GameState.Playing) g.Pause();
+            else if (state == State.Tutorial && !tutorialPaused) { tutorialPaused = true; Debug.Log("[TK] 失去焦点：教学暂停"); }
+            if (grabbing) { grabHand = -1; grabHand2 = -1; }
         }
 
         /// <summary>开场：封面飘走，光河从天上流下来（river.hide 1 → 0），一串上行琶音跟着前沿走，到琴键时开局。</summary>
@@ -340,8 +349,8 @@ namespace Twilight
             Debug.Log("[TK] 窗边歌单换歌：" + id);
             BeginSong();
         }
-        static readonly Bi SayCoverTut = new("先跟着教学弹这首\n学完点歌名，就能自己选歌", "start with this tutorial song\nlater, tap the song name to pick any song");
-        static readonly Bi SayCoverPanel = new("点歌名，打开曲目单", "tap the song name to see all songs");
+        static readonly Bi SayCoverTut = new("看着按钮，拇指和食指捏一下，就是“点”\n先看着“开始”捏一下，跟着教学弹这首", "look at a button and pinch thumb and finger to press it\nlook at Play and pinch to start the tutorial song");
+        static readonly Bi SayCoverPanel = new("看着歌名捏一下，打开曲目单", "look at the song name and pinch to see all songs");
 
         /// <summary>八音盒开始画面的提示：教学没做完 → 锁住换歌、铭牌停在教学那首；学完但还没打开过曲目单 → 提示歌名能点。</summary>
         void CoverHint()
@@ -523,62 +532,56 @@ namespace Twilight
             PlaceLog($"[TK] 自动摆琴：桌面 {tableTop:F3}（{heightHow}，眼睛离地 {eyeH:F2} m）、朝向 {rot.eulerAngles.y:F0}°（{how}）；{ScanSummary(fwd)}");
         }
 
-        // ---------- 第三十三轮（用户：玩家可以用两只手捏住桌子来调）：双手捏住琴拖动 ----------
-        bool grabbing; readonly bool[] grabPinch = new bool[2]; readonly float[] grabPinchAt = { -9f, -9f };
+        // ---------- 挪琴（第三十三轮双手；第四十二轮 PICO 反馈：贴合系统眼手范式，单手就能挪）----------
+        bool grabbing; int grabHand = -1, grabHand2 = -1;
         Vector3 grabA0, grabB0, grabPos0; float grabYaw0, grabBusyUntil = -1f;
         TKGrabHandles grabHandles;
-        const float KnobReach = 0.06f;                                       // 捏合点离圆钮多近算“捏住了钮”
-        static readonly Bi SayGrab = new("捏着两颗圆钮拖：一起挪 = 移动，错开 = 转向，抬 / 压 = 调高度\n摆好松手", "drag with both hands: move, twist to turn, raise or lower\nlet go when it sits right");
+        const float KnobReach = 0.06f;                                       // 捏合点离圆钮多近算“直接捏住了钮”
+        static readonly Bi SayGrab = new("捏着拖动琴，摆好松手\n另一只手也捏一下：两手错开 = 转向，一起抬 / 压 = 调高度", "drag to move the piano, let go when it sits right\npinch with your other hand too: twist to turn, raise or lower together");
         static float Yaw(Vector3 a, Vector3 b) { var d = b - a; return Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg; }
 
-        /// <summary>琴摆出来以后（弹奏中除外），两只手同时在琴附近捏住（拇指碰食指）：琴跟着两手走——
-        /// 两手中点平移、两手连线转了多少琴就转多少（只绕竖直轴）、两手一起抬高压低就调高度。松手后按新位置“对齐”下来（和设置里对齐桌子同一套）。</summary>
+        /// <summary>琴摆出来以后，看着琴边任意一颗圆钮捏住（或手直接捏在钮上）= 单手拖：琴跟着手平移、跟着抬高压低，朝向不变（对齐过的桌边不会被带歪）；
+        /// 拖着的时候另一只手在任何地方捏一下 = 双手：两手中点平移、两手连线转了多少琴就转多少（只绕竖直轴）。松开一只手回到单手，都松开才落下。
+        /// 松手后按新位置“对齐”下来（和设置里对齐桌子同一套）。弹奏中也能拖（要先看着钮 0.15 秒，弹琴时视线扫过不会误触）。</summary>
         void PianoGrab(float dt, HandJoints L, HandJoints R)
         {
-            var game = director.Game;
-            // 第三十五轮（用户：圆钮要一直留在场景里）：琴摆出来以后圆钮一直在，弹奏中也能拖（要双手各捏住一颗，不会误触）
             bool allowed = placed && world.gameObject.activeInHierarchy && state != State.Place;
-            Vector3 pa = default, pb = default;
-            for (int h = 0; h < 2; h++)
-            {
-                var j = h == 0 ? L : R;
-                if (j == null) { grabPinch[h] = false; continue; }
-                float d = Vector3.Distance(j.thumbTip, j.indexTip);
-                bool was = grabPinch[h];
-                grabPinch[h] = was ? d < 0.032f : d < 0.018f;
-                if (grabPinch[h] && !was) grabPinchAt[h] = Time.time;
-                var pp = (j.thumbTip + j.indexTip) * 0.5f;
-                if (h == 0) pa = pp; else pb = pp;
-            }
-            bool both = grabPinch[0] && grabPinch[1];
-            // 抓手圆钮：能调的时候出现；手（拇指食指中点）靠近哪颗，哪颗放大
             if (grabHandles)
             {
                 grabHandles.Shown = allowed; grabHandles.Held = grabbing; grabHandles.Beckon = (tutorial && tutorial.AtKnobs) || (state == State.Arrange && !arrangeGrabbed);
+                bool canGrab = allowed && grabHandles.Visible && !grabbing;
+                float dwell = state == State.Play || state == State.Tutorial ? 0.15f : 0f;
                 for (int k = 0; k < 2; k++)
                 {
+                    if (!grabHandles.knobs[k]) continue;                        // 运行中重新编译后运行时对象会丢
+                    float r = 0.024f * grabHandles.knobs[k].lossyScale.x / Mathf.Max(1e-4f, grabHandles.knobs[k].localScale.x);
+                    float looked = canGrab ? TKEyeHand.Offer(grabHandles, k, grabHandles.Pos(k), grabHandles.knobs[k].right * r, grabHandles.knobs[k].forward * r, dwell, KnobReach) : 0f;
                     float dmin = 9f;
-                    if (L != null) dmin = Mathf.Min(dmin, Vector3.Distance(pa, grabHandles.Pos(k)));
-                    if (R != null) dmin = Mathf.Min(dmin, Vector3.Distance(pb, grabHandles.Pos(k)));
-                    grabHandles.SetHover(k, dmin < KnobReach * 1.6f ? 1f : 0f);
+                    for (int h = 0; h < 2; h++) if ((h == 0 ? L : R) != null) dmin = Mathf.Min(dmin, Vector3.Distance(TKEyeHand.PinchPoint(h), grabHandles.Pos(k)));
+                    grabHandles.SetHover(k, looked > 0.5f || dmin < KnobReach * 1.6f ? 1f : 0f);
+                    if (canGrab && TKEyeHand.Click(grabHandles, k, out int gh)) { StartGrab(gh); canGrab = false; }
                 }
             }
-            if (grabbing)
+            if (!grabbing) return;
+            if (!allowed) { grabHand = grabHand2 = -1; }
+            // 松开一只手：剩下那只接着单手拖（重新起算，琴不跳）
+            if (grabHand2 >= 0 && !TKEyeHand.Pinching(grabHand2)) { grabHand2 = -1; Rebase(); }
+            if (grabHand >= 0 && !TKEyeHand.Pinching(grabHand)) { grabHand = grabHand2; grabHand2 = -1; Rebase(); }
+            if (grabHand < 0) { EndGrab(); return; }
+            // 单手拖着时另一只手捏一下：变双手
+            int other = 1 - grabHand;
+            if (grabHand2 < 0 && TKEyeHand.PinchDown(other)) { grabHand2 = other; Rebase(); Debug.Log("[TK] 另一只手也捏上：双手（可转向）"); }
+
+            var pa = TKEyeHand.PinchPoint(grabHand);
+            if (grabHand2 < 0)
             {
-                if (!both || !allowed)
-                {
-                    // 松手：按现在的位置记成“对齐的桌子”，之后每次摆琴都在这里
-                    grabbing = false; grabBusyUntil = Time.time + 0.8f;
-                    var rot0 = Quaternion.Euler(0f, rig.eulerAngles.y, 0f); var f = rot0 * Vector3.forward;
-                    var st = rig.position + rot0 * new Vector3(stageLocal.x, 0f, stageLocal.z); st.y = 0f;
-                    var hit = st + f * director.tiles.hitS;
-                    LockTable(hit - f * TableEdgeInset, f, rig.position.y + authoredTableY + 0.007f, true, "双手捏住摆放");
-                    AutoPlace();
-                    if (tutorial) tutorial.NotifyGrabbed();
-                    if (state == State.Arrange) { arrangeGrabbed = true; arrangeHover = 0f; }
-                    if (box) box.AlignHint = Bi.None;
-                    return;
-                }
+                var d = pa - grabA0;
+                rig.position = grabPos0 + d;
+                rig.rotation = Quaternion.Euler(0f, grabYaw0, 0f);
+            }
+            else
+            {
+                var pb = TKEyeHand.PinchPoint(grabHand2);
                 float dyaw = Mathf.DeltaAngle(Yaw(grabA0, grabB0), Yaw(pa, pb));
                 var q = Quaternion.Euler(0f, dyaw, 0f);
                 var mid0 = (grabA0 + grabB0) * 0.5f; var mid = (pa + pb) * 0.5f;
@@ -586,23 +589,41 @@ namespace Twilight
                 var np = new Vector3(mid.x, 0f, mid.z) + q * off;
                 rig.position = new Vector3(np.x, grabPos0.y + (mid.y - mid0.y), np.z);
                 rig.rotation = Quaternion.Euler(0f, grabYaw0 + dyaw, 0f);
-                grabBusyUntil = Time.time + 0.8f;
-                if (director.river && (Time.frameCount & 1) == 0) director.river.Rebuild();   // 光河跟着弯（隔帧重建）
-                grabOut = director.river && !director.river.WindowReachable(out _);
-                if (box && box.Visible) { box.AlignHint = grabOut ? SayRelocate : SayGrab; box.AlignProgress = -1f; }
-                return;
             }
-            if (!allowed || !both) return;
-            // 开始：两手都是刚捏上（0.5 秒内），而且一只手捏在左钮、另一只捏在右钮上（6 cm 内；左右手哪只捏哪颗都行）
-            if (Time.time - grabPinchAt[0] > 0.5f || Time.time - grabPinchAt[1] > 0.5f) return;
-            if (!grabHandles || !grabHandles.Visible) return;
-            Vector3 k0 = grabHandles.Pos(0), k1 = grabHandles.Pos(1);
-            bool onKnobs = (Vector3.Distance(pa, k0) < KnobReach && Vector3.Distance(pb, k1) < KnobReach)
-                        || (Vector3.Distance(pa, k1) < KnobReach && Vector3.Distance(pb, k0) < KnobReach);
-            if (!onKnobs) return;
-            grabbing = true; grabA0 = pa; grabB0 = pb; grabPos0 = rig.position; grabYaw0 = rig.eulerAngles.y; grabOut = false;
+            grabBusyUntil = Time.time + 0.8f;
+            if (director.river && (Time.frameCount & 1) == 0) director.river.Rebuild();   // 光河跟着弯（隔帧重建）
+            grabOut = director.river && !director.river.WindowReachable(out _);
+            if (box && box.Visible) { box.AlignHint = grabOut ? SayRelocate : SayGrab; box.AlignProgress = -1f; }
+        }
+
+        void StartGrab(int hand)
+        {
+            grabbing = true; grabHand = hand; grabHand2 = -1; grabOut = false;
+            Rebase();
             if (box && box.TableAlignRequested) box.TableAlignRequested = false;
-            Debug.Log("[TK] 双手捏住琴，开始拖动");
+            Debug.Log($"[TK] {(hand == 0 ? "左" : "右")}手捏住圆钮，开始拖琴");
+        }
+
+        /// <summary>重新起算：记下现在的捏合点和琴的位置朝向（换手、加手、减手时琴不跳）。</summary>
+        void Rebase()
+        {
+            if (grabHand >= 0) grabA0 = TKEyeHand.PinchPoint(grabHand);
+            if (grabHand2 >= 0) grabB0 = TKEyeHand.PinchPoint(grabHand2);
+            grabPos0 = rig.position; grabYaw0 = rig.eulerAngles.y;
+        }
+
+        /// <summary>松手：按现在的位置记成“对齐的桌子”，之后每次摆琴都在这里。</summary>
+        void EndGrab()
+        {
+            grabbing = false; grabHand = grabHand2 = -1; grabBusyUntil = Time.time + 0.8f;
+            var rot0 = Quaternion.Euler(0f, rig.eulerAngles.y, 0f); var f = rot0 * Vector3.forward;
+            var st = rig.position + rot0 * new Vector3(stageLocal.x, 0f, stageLocal.z); st.y = 0f;
+            var hit = st + f * director.tiles.hitS;
+            LockTable(hit - f * TableEdgeInset, f, rig.position.y + authoredTableY + 0.007f, true, "捏住圆钮摆放");
+            AutoPlace();
+            if (tutorial) tutorial.NotifyGrabbed();
+            if (state == State.Arrange) { arrangeGrabbed = true; arrangeHover = 0f; }
+            if (box) box.AlignHint = Bi.None;
         }
 
         // ---------- 第三十六轮（用户：挪桌子时整个场景跟着动很别扭；琴挪到身后怎么办）：琴台和场景分开 ----------
@@ -716,7 +737,7 @@ namespace Twilight
 
         // ---------- 第三十九轮（用户：从封面到琴出来，先提示玩家调桌子的位置）：开局摆琴 ----------
         bool arranged, arrangeGrabbed; float arrangeHover;
-        static readonly Bi SayArrange = new("先把琴摆好：双手各捏住琴两边的圆钮，拖到你的桌面上\n摆好了，就把双手放到琴键上方", "first, place the piano: pinch the two knobs beside it and drag it onto your table\nwhen it sits right, rest your hands over the keys");
+        static readonly Bi SayArrange = new("先把琴摆好：看着琴边的圆钮，捏住拖到你的桌面上\n摆好了，就把双手放到琴键上方", "first, place the piano: look at a knob beside it, pinch and drag it onto your table\nwhen it sits right, rest your hands over the keys");
         static readonly Bi SayArrangeDone = new("摆好了！把双手放到琴键上方，就开始", "nice! rest your hands over the keys to begin");
         /// <summary>琴出现后先停在“摆琴”：世界出来、光河还藏着，两颗圆钮招手。每次启动游戏的第一首有这一步。</summary>
         void BeginArrange()
