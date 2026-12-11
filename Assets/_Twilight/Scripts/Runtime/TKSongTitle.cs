@@ -8,7 +8,8 @@ namespace Twilight
     /// 歌名牌：横梁正面的象牙瓷牌（细金边）写当前这首；一首歌开始时展开，换歌 / 换语言先收再展。
     /// 歌单：看着歌名牌捏一下（拇指尖碰食指尖），一张张歌名卡从歌名牌里飞出来，排在窗户右边一列，之后一直留着；
     /// 看着哪张卡捏一下就换成这首（马上从头弹）；最上 / 最下两张小卡翻页；再看着歌名牌捏一下收起歌单。
-    /// 新手教学没做完时捏歌名牌只提示“先跟着教学弹完这首”。视线：PICO 眼动（拿不到时用头的朝向）。</summary>
+    /// 新手教学没做完时捏歌名牌只提示“先跟着教学弹完这首”。视线：PICO 眼动（拿不到时用头的朝向）。
+    /// 第四十三轮：捏下去卡片马上往里按一下并“嗒”一声；捏正在弹的那张（金牌）= 从头再弹；此刻不能换歌时卡片左右晃一下，不再没反应。</summary>
     public class TKSongTitle : MonoBehaviour
     {
         public GameDirector director;
@@ -32,7 +33,7 @@ namespace Twilight
         int langVer = -1;
 
         // 歌单
-        class Card { public Transform t, plate, rim; public TextMesh text; public string id; public int kind; public float show, hover, delay; public Vector3 slot; }   // kind: 0 歌、1 上一页、2 下一页
+        class Card { public Transform t, plate, rim; public TextMesh text; public string id; public int kind; public float show, hover, delay, press, shake; public Vector3 slot; }   // kind: 0 歌、1 上一页、2 下一页
         readonly List<Card> cards = new();
         bool shelfOpen;
         int page = -1;
@@ -219,18 +220,24 @@ namespace Twilight
                 var half = small ? new Vector2(cardW * 0.275f, cardH * 0.36f) : new Vector2(cardW / 2f, cardH / 2f);
                 float hv = e > 0.95f && want ? TKEyeHand.Offer(this, ci, pos, face * Vector3.right * half.x, face * Vector3.up * half.y) : 0f;   // 悬停迟滞由 TKEyeHand 的粘性负责
                 c.hover = Mathf.MoveTowards(c.hover, hv, Time.deltaTime * 8f);
+                c.press = Mathf.MoveTowards(c.press, 0f, Time.deltaTime * 4f);
+                c.shake = Mathf.MoveTowards(c.shake, 0f, Time.deltaTime * 2.2f);
                 if (e > 0.95f && want && TKEyeHand.Click(this, ci)) hit = c;
-                c.t.SetPositionAndRotation(pos - face * Vector3.forward * (0.015f * c.hover), face);
-                c.t.localScale = Vector3.one * Mathf.Lerp(0.3f, 1f, e) * (1f + 0.06f * c.hover);
+                float push = Mathf.Sin(c.press * Mathf.PI);                                   // 捏下去：往里按一下再回来
+                float wob = Mathf.Sin(c.shake * 38f) * 0.02f * c.shake;                       // 不能换：左右晃
+                c.t.SetPositionAndRotation(pos - face * Vector3.forward * (0.015f * c.hover - 0.02f * push) + face * Vector3.right * wob, face);
+                c.t.localScale = Vector3.one * Mathf.Lerp(0.3f, 1f, e) * (1f + 0.06f * c.hover - 0.05f * push);
                 bool cur = c.kind == 0 && c.id == director.songId;
                 c.plate.GetComponent<MeshRenderer>().sharedMaterial = cur ? goldPlate : plateMaterial;   // 正在弹的那首：香槟金牌
                 TKFont.Alpha(c.text, new Color(0.2f, 0.11f, 0.05f), Mathf.Clamp01(e * 1.5f - 0.4f));
             }
             if (want && hit != null)
             {
-                if (hit.kind == 1) { page--; Rebuild(); foreach (var c in cards) c.show = 1f; }
-                else if (hit.kind == 2) { page++; Rebuild(); foreach (var c in cards) c.show = 1f; }
-                else if (hit.id != director.songId && session && session.CanPickSong) session.PickSong(hit.id);
+                var bx = session ? session.box : null;
+                if (hit.kind == 1) { page--; Rebuild(); foreach (var c in cards) c.show = 1f; if (bx) bx.Tick(false); }
+                else if (hit.kind == 2) { page++; Rebuild(); foreach (var c in cards) c.show = 1f; if (bx) bx.Tick(false); }
+                else if (session && session.CanPickSong) { hit.press = 1f; if (bx) bx.Tick(true); session.PickSong(hit.id); }   // 正在弹的那首也能捏：从头再弹
+                else { hit.shake = 1f; if (bx) bx.Tick(false); }
             }
         }
 

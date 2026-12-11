@@ -9,6 +9,9 @@ namespace Twilight
     /// 第四十二轮（PICO：贴合系统眼手范式）：看着哪一格、拇指食指捏一下就点它（被看着的那格微微亮）；在曲目列表上捏住往上 / 往下拖 = 翻页；
     /// 右上角把手看着捏住就能拖动整块面板。指尖直接戳也照样能点（同八音盒按钮：要先退开才能再戳，有冷却）。
     /// 点一首 = 八音盒换到这首（铭牌翻牌、八音盒放开头）；八音盒 ◀ ▶ 换歌时面板也跟着跳到那一页。
+    /// 第四十三轮（用户：选好歌之后点不了、反馈很差）：选中的那行右边写“▶ 开始”，再捏一下就收起面板直接开弹；
+    /// 被看着的行垫一颗象牙瓷钮并连字一起浮起 2 mm，捏下去马上按进去并“嗒”一声，选中时金钮弹一下；
+    /// 捏住拖时整页歌名跟着手走，翻页时新的一页从拖的方向滑进来。
     /// 编辑器：数字键 1–6 选当前页的曲子，Tab 换分类，M 切模式。</summary>
     public class TKSongPanel : MonoBehaviour
     {
@@ -44,6 +47,12 @@ namespace Twilight
         Vector3 dragOffset;
         readonly bool[] pinching = new bool[2];
         float dragHover;
+        // 第四十三轮：选歌区的手感反馈
+        readonly Vector3[] rowBase = new Vector3[Rows], starBase = new Vector3[Rows], tabBase = new Vector3[4];
+        readonly float[] rowLift = new float[Rows];
+        Vector3 modeABase, modeBBase;
+        Transform hoverPill;
+        float selPop, selectedAt = -9f, contentShift, pageSlide;
 
         void Awake()
         {
@@ -65,12 +74,15 @@ namespace Twilight
                 rows[i] = L("Row" + i, 0.0018f, new Vector3(-0.112f, y, 0), TextAnchor.MiddleLeft);
                 stars[i] = Txt("Stars" + i, roundGlow, 0.0012f, TKFont.Round, new Vector3(0.112f, y, 0), TextAnchor.MiddleRight);
                 targets.Add(new Target { r = R(0, y, 0.24f, 0.021f) });
+                rowBase[i] = rows[i].zh.transform.localPosition; starBase[i] = stars[i].transform.localPosition;
             }
+            for (int i = 0; i < 4; i++) tabBase[i] = tabs[i].zh.transform.localPosition;
             pageText = L("Page", 0.0016f, new Vector3(0, -0.101f, 0));
             targets.Add(new Target { r = R(-0.03f, -0.101f, 0.03f, 0.024f) });
             targets.Add(new Target { r = R(0.03f, -0.101f, 0.03f, 0.024f) });
             modeA = L("ModeA", 0.0018f, new Vector3(-0.079f, -0.101f, 0));
             modeB = L("ModeB", 0.0018f, new Vector3(0.079f, -0.101f, 0));
+            modeABase = modeA.zh.transform.localPosition; modeBBase = modeB.zh.transform.localPosition;
             targets.Add(new Target { r = R(-0.079f, -0.101f, 0.07f, 0.024f) });
             targets.Add(new Target { r = R(0.079f, -0.101f, 0.07f, 0.024f) });
             targets.Add(new Target { r = R(-0.106f, 0.105f, 0.036f, 0.032f) });              // 返回（第三十一轮：圆形图标钮）
@@ -280,21 +292,39 @@ namespace Twilight
             {
                 var b = SongLibrary.CategoryName(SongLibrary.Categories[i]);
                 Set(tabs[i], b.zh, b.en); Alpha(tabs[i], i == cat ? Gold : Dim, e);
+                Fit(tabs[i].zh, targets[i].r.width * 0.8f, 0.0019f); Fit(tabs[i].en, targets[i].r.width * 0.8f, 0.0019f * 0.72f);
+                tabs[i].zh.transform.localPosition = tabs[i].en.transform.localPosition = tabBase[i] + new Vector3(0, 0, -0.002f * targets[i].hover);
             }
             int sel = -1;
+            float dt = Time.deltaTime;
+            selPop = Mathf.MoveTowards(selPop, 0f, dt * 3.5f);
+            pageSlide = Mathf.Lerp(pageSlide, 0f, 1f - Mathf.Exp(-dt * 11f));
+            if (rowHold < 0) contentShift = Mathf.Lerp(contentShift, 0f, 1f - Mathf.Exp(-dt * 14f));
+            float shift = contentShift + pageSlide;                                    // 整页歌名跟着手 / 翻页滑入
+            float rowFade = 1f - Mathf.Clamp01(Mathf.Abs(shift) / 0.022f) * 0.75f;     // 滑得越远越淡
             for (int i = 0; i < Rows; i++)
             {
+                bool pressed = rowHold == RowBase + i && !rowMoved;
+                rowLift[i] = Mathf.MoveTowards(rowLift[i], pressed ? -0.45f : targets[RowBase + i].hover, dt * 9f);
+                var lift = new Vector3(0f, shift, -0.002f * rowLift[i]);               // 被看着：往前浮 2 mm；捏住：按进去
+                rows[i].zh.transform.localPosition = rows[i].en.transform.localPosition = rowBase[i] + lift;
+                stars[i].transform.localPosition = starBase[i] + lift;
                 int k = page * Rows + i;
                 if (k < list.Count)
                 {
                     var s = SongLibrary.Find(list[k]);
                     Set(rows[i], s.title, SongLibrary.EnglishTitle(s.id));
                     int dl = Mathf.Clamp(s.difficulty, 1, 3);
-                    stars[i].text = TKLang.En ? (dl == 1 ? "Easy" : dl == 2 ? "Medium" : "Hard") : (dl == 1 ? "简单" : dl == 2 ? "中等" : "较难");
                     bool on = s.id == box.SongId;
                     if (on) sel = i;
-                    Alpha(rows[i], on ? Gold : Ink, e);          // 选中：深铜底上的亮金字
-                    TKFont.Alpha(stars[i], on ? Gold : Dim, e * 0.8f);
+                    // 选中的那行：难度换成“▶ 开始”（大师模式“▶ 欣赏”），轻轻呼吸，提示再捏一下就开弹
+                    stars[i].text = on ? (box.MasterMode ? TKLang.Pick("▶ 欣赏", "▶ Listen") : TKLang.Pick("▶ 开始", "▶ Play"))
+                        : TKLang.En ? (dl == 1 ? "Easy" : dl == 2 ? "Medium" : "Hard") : (dl == 1 ? "简单" : dl == 2 ? "中等" : "较难");
+                    float right = stars[i].GetComponent<MeshRenderer>().localBounds.size.x;
+                    float room = 0.224f - right - 0.008f;
+                    Fit(rows[i].zh, room, 0.0018f); Fit(rows[i].en, room, 0.0018f * 0.72f);
+                    Alpha(rows[i], on ? Gold : Ink, e * rowFade);          // 选中：深铜底上的亮金字
+                    TKFont.Alpha(stars[i], on ? Gold : Dim, e * rowFade * (on ? 0.8f + 0.2f * Mathf.Sin(Time.time * 3.2f) : 0.8f));
                 }
                 else { Set(rows[i], "", ""); stars[i].text = ""; }
             }
@@ -304,17 +334,19 @@ namespace Twilight
             Set(modeA, "我来弹", "I play"); Set(modeB, "大师演奏", "Master plays");
             Alpha(modeA, !box.MasterMode ? Gold : Dim, e);
             Alpha(modeB, box.MasterMode ? Gold : Dim, e);
+            modeA.zh.transform.localPosition = modeA.en.transform.localPosition = modeABase + new Vector3(0, 0, -0.002f * targets[PlayIx].hover);
+            modeB.zh.transform.localPosition = modeB.en.transform.localPosition = modeBBase + new Vector3(0, 0, -0.002f * targets[MasterIx].hover);
 
             Place(selGlow, default, false, 1.04f);
-            Pills(sel, e);
+            Pills(sel, e, shift);
             if (selMat) { selMat.SetFloat("_Ring", 1f); selMat.SetFloat("_Falloff", 1.9f); }   // 选中：一圈金线描边（不是一整块亮）
             if (tabMat) tabMat.SetFloat("_Ring", 1f); if (modeMat) modeMat.SetFloat("_Ring", 1f);   // 分类 / 模式同样用描边，风格统一
             Place(tabGlow, default, false, 1.15f);
             Place(modeGlow, default, false, 1.15f);
             int hv = -1; float best = 0.05f;
-            for (int i = 0; i < targets.Count; i++) if (targets[i].hover > best) { best = targets[i].hover; hv = i; }
+            for (int i = PrevIx; i <= NextIx; i++) if (targets[i].hover > best) { best = targets[i].hover; hv = i; }   // 曲目 / 分类 / 模式改用瓷钮浮起，这里只管翻页
             Place(hoverGlow, hv >= 0 ? targets[hv].r : default, hv >= 0, 1.1f);
-            hoverMat.SetFloat("_Strength", 0.12f * best);   // 瓷面上悬停只微微亮一点
+            hoverMat.SetFloat("_Strength", 0.3f * best);
             selMat.SetFloat("_Strength", 0.5f * e); tabMat.SetFloat("_Strength", 0.42f * e); modeMat.SetFloat("_Strength", 0.42f * e);
         }
 
@@ -332,10 +364,10 @@ namespace Twilight
         if (board) foreach (var mr in board.GetComponentsInChildren<MeshRenderer>(true)) { if (mr.name == "Face") ivory = mr.sharedMaterial; if (mr.name == "Frame") gold = mr.sharedMaterial; }
         pillOff = ivory ? new Material(ivory) : new Material(Shader.Find("Universal Render Pipeline/Unlit"));
         if (pillOff.HasProperty("_Color")) pillOff.SetColor("_Color", new Color(1.03f, 1.0f, 0.95f));
-            if (pillOff.HasProperty("_Gloss")) pillOff.SetFloat("_Gloss", 0.12f);   // 没选中的钮几乎不反光（不然某一颗会被高光整片打白）
+            if (pillOff.HasProperty("_Gloss")) pillOff.SetFloat("_Gloss", 0f);   // 第四十三轮：钮一律不反光（“民歌”那颗正对灯，选中的金钮被高光打成一片白，看不出选了谁）   // 没选中的钮几乎不反光（不然某一颗会被高光整片打白）
         pillOn = new Material(pillOff);
         if (pillOn.HasProperty("_Color")) pillOn.SetColor("_Color", new Color(1.0f, 0.86f, 0.6f));   // 香槟金釉
-        if (pillOn.HasProperty("_Gloss")) pillOn.SetFloat("_Gloss", 0.7f);
+        if (pillOn.HasProperty("_Gloss")) pillOn.SetFloat("_Gloss", 0f);
         pillRim = gold ? gold : pillOn;
     }
 
@@ -391,31 +423,51 @@ namespace Twilight
         return m;
     }
 
-    void PillAt(Transform p, Rect r, bool on, bool vis)
+    void PillAt(Transform p, Rect r, bool on, bool vis, float lift = 0f, float dy = 0f)
     {
         p.gameObject.SetActive(vis);
         if (!vis) return;
-        p.localPosition = new Vector3(r.center.x, r.center.y, on ? 0.0016f : 0.0009f);   // 钮面在字后面；选中的再按进去 0.7 mm
+        p.localPosition = new Vector3(r.center.x, r.center.y + dy, (on ? 0.0016f : 0.0009f) - 0.002f * lift);   // 钮面在字后面；选中的再按进去 0.7 mm；被看着往前浮
         p.GetChild(0).GetComponent<MeshRenderer>().sharedMaterial = on ? pillOn : pillOff;
     }
 
-    void Pills(int sel, float e)
+    void Pills(int sel, float e, float shift)
     {
         bool vis = e > 0.05f;
         for (int i = 0; i < 4; i++)
         {
             var r = targets[i].r;
             if (!tabPill[i]) tabPill[i] = Pill("TabPill" + i, r.width * 0.92f, r.height * 0.95f);
-            PillAt(tabPill[i], r, i == cat, vis);
+            PillAt(tabPill[i], r, i == cat, vis, targets[i].hover);
         }
         var ra = targets[PlayIx].r; var rb = targets[MasterIx].r;
         if (!playPill) playPill = Pill("PlayPill", ra.width * 0.95f, ra.height * 0.95f);
         if (!masterPill) masterPill = Pill("MasterPill", rb.width * 0.95f, rb.height * 0.95f);
-        PillAt(playPill, ra, !box.MasterMode, vis);
-        PillAt(masterPill, rb, box.MasterMode, vis);
+        PillAt(playPill, ra, !box.MasterMode, vis, targets[PlayIx].hover);
+        PillAt(masterPill, rb, box.MasterMode, vis, targets[MasterIx].hover);
         var rs = targets[RowBase].r;
-        if (!rowPill) rowPill = Pill("RowPill", rs.width * 1.02f, rs.height * 1.0f);
-        if (sel >= 0) PillAt(rowPill, targets[RowBase + sel].r, true, vis); else rowPill.gameObject.SetActive(false);
+        if (!rowPill) rowPill = Pill("RowPill", rs.width * 0.99f, rs.height * 1.0f);
+        if (sel >= 0)
+        {
+            PillAt(rowPill, targets[RowBase + sel].r, true, vis, rowLift[sel], shift);
+            rowPill.localScale = Vector3.one * (1f + 0.07f * Mathf.Sin(selPop * Mathf.PI));   // 刚选中：金钮弹一下
+        }
+        else rowPill.gameObject.SetActive(false);
+        // 被看着 / 捏住的那行（不是选中行）：垫一颗象牙瓷钮（金线描边），跟着字一起浮起 / 按进去
+        if (!hoverPill) hoverPill = Pill("HoverPill", rs.width * 0.965f, rs.height * 0.96f);   // 带金线，比金钮略窄一点，两头留白
+        int hr = -1; float hb = 0.04f;
+        for (int i = 0; i < Rows; i++)
+        {
+            if (i == sel || page * Rows + i >= list.Count) continue;
+            float a = Mathf.Abs(rowLift[i]);
+            if (a > hb) { hb = a; hr = i; }
+        }
+        if (hr >= 0)
+        {
+            PillAt(hoverPill, targets[RowBase + hr].r, false, vis, rowLift[hr], shift);
+            hoverPill.localScale = new Vector3(1f, Mathf.Lerp(0.6f, 1f, Mathf.Clamp01(hb * 1.5f)), 1f);
+        }
+        else hoverPill.gameObject.SetActive(false);
     }
         Transform selPlate, tabLine, modeLine;
         Material plateMat;
@@ -478,6 +530,15 @@ namespace Twilight
         }
 
         static void Set(Line l, string zh, string en) { if (l.zh.text != zh) l.zh.text = zh; if (l.en.text != en) l.en.text = en; }
+        /// <summary>字放不下就缩小（不超过原字号）：分类钮里的“Kids &amp; Holiday”、长英文歌名不再顶出瓷钮 / 撞到右边的“▶ 开始”。</summary>
+        static void Fit(TextMesh t, float maxW, float baseSize)
+        {
+            if (string.IsNullOrEmpty(t.text)) { t.characterSize = baseSize; return; }
+            float w = t.GetComponent<MeshRenderer>().localBounds.size.x;
+            if (w <= 1e-5f) return;
+            float want = Mathf.Min(baseSize, t.characterSize * maxW / w);
+            if (Mathf.Abs(want - t.characterSize) > baseSize * 0.01f) t.characterSize = want;
+        }
         static void Alpha(Line l, Color c, float a) { TKFont.Alpha(TKLang.En ? l.en : l.zh, c, a); TKFont.Alpha(TKLang.En ? l.zh : l.en, c, 0f); }
 
         // 捏住曲目行拖：松手时没怎么动 = 选这首；捏着往上 / 下拖过 4 cm = 翻一页
@@ -511,7 +572,7 @@ namespace Twilight
                 else if (TKEyeHand.Click(this, i, out int h) && t.cool <= 0f)
                 {
                     t.cool = 0.35f;
-                    if (i >= RowBase && i < PrevIx) { rowHold = i; rowHand = h; rowFrom = TKEyeHand.PinchPoint(h); rowMoved = false; }
+                    if (i >= RowBase && i < PrevIx) { rowHold = i; rowHand = h; rowFrom = TKEyeHand.PinchPoint(h); rowMoved = false; box.Tick(false); }   // 捏下去马上“嗒”一声、这行按进去
                     else Press(i);
                 }
             }
@@ -521,7 +582,18 @@ namespace Twilight
                 else
                 {
                     float dy = Vector3.Dot(TKEyeHand.PinchPoint(rowHand) - rowFrom, transform.up.normalized);
-                    if (Mathf.Abs(dy) > 0.04f) { Press(dy > 0f ? NextIx : PrevIx); rowFrom = TKEyeHand.PinchPoint(rowHand); rowMoved = true; }
+                    if (Mathf.Abs(dy) > 0.02f) rowMoved = true;                               // 拖过 2 cm 就算翻页，松手不再选歌
+                    float sc = Mathf.Max(1e-4f, transform.lossyScale.y);
+                    contentShift = Mathf.Clamp(dy / sc * 0.45f, -0.012f, 0.012f);            // 整页歌名跟着手走一点
+                    if (Mathf.Abs(dy) > 0.04f)
+                    {
+                        int before = page;
+                        Press(dy > 0f ? NextIx : PrevIx);
+                        // 翻过去了：新的一页从拖的方向滑进来；已经到头：弹回去
+                        pageSlide = page != before ? (dy > 0f ? -0.02f : 0.02f) : contentShift;
+                        contentShift = 0f;
+                        rowFrom = TKEyeHand.PinchPoint(rowHand); rowMoved = true;
+                    }
                 }
             }
         }
@@ -530,7 +602,14 @@ namespace Twilight
         public void Press(int i)
         {
             if (i < RowBase) { cat = i; page = 0; Rebuild(); }
-            else if (i < PrevIx) { int k = page * Rows + i - RowBase; if (k < list.Count) box.SelectSong(list[k]); }   // 选好歌：铭牌翻牌、但面板不收（玩家可以继续翻、换分类）
+            else if (i < PrevIx)
+            {
+                int k = page * Rows + i - RowBase;
+                if (k >= list.Count) return;
+                // 第四十三轮：再点一下已选中的那首 = 开始（面板收起直接开弹）；点别的 = 选中它（铭牌翻牌、八音盒放开头，面板不收）
+                if (list[k] == box.SongId) { if (Time.time - selectedAt > 0.35f) { selPop = 1f; box.Press(2); } return; }
+                box.SelectSong(list[k]); selPop = 1f; selectedAt = Time.time;
+            }
             else if (i == PrevIx) { page = Mathf.Max(0, page - 1); }
             else if (i == NextIx) { page = Mathf.Min(Mathf.Max(0, list.Count - 1) / Rows, page + 1); }
             else if (i == PlayIx) box.MasterMode = false;
